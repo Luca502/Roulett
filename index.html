@@ -43,7 +43,7 @@ small{display:block;margin-top:22px;text-align:center;color:#a9b5a9;line-height:
 </head>
 <body>
 <div class="wrap">
-  <header><h1>Roulette</h1><div class="bal">Guthaben <b id="bal">1000</b></div></header>
+  <header><h1>Roulette</h1><div class="bal">Guthaben <b id="bal">100.000</b></div></header>
   <div class="stage">
     <canvas id="wheel" width="640" height="640" aria-label="Roulettekessel"></canvas>
     <div id="msg">Setze deine Chips und drehe den Kessel.</div>
@@ -58,19 +58,21 @@ small{display:block;margin-top:22px;text-align:center;color:#a9b5a9;line-height:
     <button id="clear">Leeren</button>
     <button id="rebet">Wiederholen</button>
     <button id="dbl">Verdoppeln</button>
-    <button id="reset">Neustart</button>
+    <button id="bonus">Bonus</button>
   </div>
-  <small>Europäisches Roulette (eine Null). Auszahlung: Zahl 35:1, Dutzend und Kolonne 2:1, Rot/Schwarz, Gerade/Ungerade, 1–18/19–36 jeweils 1:1.<br>Nur Spielgeld, kein echtes Glücksspiel.</small>
+  <small>Europäisches Roulette (eine Null). Auszahlung: Zahl 35:1, Dutzend und Kolonne 2:1, Rot/Schwarz, Gerade/Ungerade, 1–18/19–36 jeweils 1:1.<br>Nur Spielgeld, kein echtes Glücksspiel. Start mit 100.000, danach einmal pro Stunde +100.000 Bonus.</small>
 </div>
 <script>
 const ORDER=[0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
 const RED=new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
 const colr=n=>n===0?'g':RED.has(n)?'r':'b';
 const HEX={r:'#b81d2b',b:'#15110f',g:'#1b7a45'};
-const START=1000, $=id=>document.getElementById(id);
+const START=100000,BONUS=100000,HOUR=3600000,$=id=>document.getElementById(id),fmt=n=>n.toLocaleString('de-DE');
 let balance=START,bets={},stack=[],lastBets=null,chip=5,spinning=false,wheelA=0,ballA=-Math.PI/2,ballR=0,history=[],lastWin=0;
-try{const s=parseInt(localStorage.getItem('roulette_bal'));if(s>0)balance=s;}catch(e){}
-const save=()=>{try{localStorage.setItem('roulette_bal',balance)}catch(e){}};
+let lastClaim=Date.now();
+try{const s=parseInt(localStorage.getItem('roulette_bal')),c=parseInt(localStorage.getItem('roulette_claim'));
+  if(!isNaN(s)){balance=s;if(c>0)lastClaim=c;}}catch(e){}
+const save=()=>{try{localStorage.setItem('roulette_bal',balance+total());localStorage.setItem('roulette_claim',lastClaim)}catch(e){}};
 const total=()=>Object.values(bets).reduce((a,b)=>a+b,0);
 const short=v=>v>=1000?(v/1000).toFixed(v%1000?1:0)+'k':v;
 
@@ -89,12 +91,12 @@ for(let r=0;r<3;r++){
 [['low','1–18','o','2 / 4'],['even','Gerade','o','4 / 6'],['red','<i class="dia" style="background:var(--red)"></i>','o','6 / 8'],['black','<i class="dia" style="background:#000;border:1px solid #fff8"></i>','o','8 / 10'],['odd','Ungerade','o','10 / 12'],['high','19–36','o','12 / 14']].forEach(([k,l,cl,c])=>cell(k,l,cl,c,'5'));
 
 /* Chips */
-const CHIPS=[[1,'#6b7280'],[5,'#b81d2b'],[25,'#1b7a45'],[100,'#15110f'],[500,'#6d28d9']];
-CHIPS.forEach(([v,c])=>{const b=document.createElement('button');b.textContent=v;b.style.background=c;b.dataset.v=v;
+const CHIPS=[[1,'#6b7280'],[5,'#b81d2b'],[25,'#1b7a45'],[100,'#15110f'],[500,'#6d28d9'],[1000,'#b45309'],[10000,'#0e7490']];
+CHIPS.forEach(([v,c])=>{const b=document.createElement('button');b.textContent=short(v);b.style.background=c;b.dataset.v=v;
   b.onclick=()=>{chip=v;render();};$('chips').appendChild(b);});
 
 function render(){
-  $('bal').textContent=balance;$('tot').textContent=total();$('lw').textContent=lastWin;
+  bonusTick();$('bal').textContent=fmt(balance);$('tot').textContent=fmt(total());$('lw').textContent=fmt(lastWin);
   document.querySelectorAll('.chip').forEach(e=>e.remove());
   for(const k in bets){const e=document.createElement('span');e.className='chip';e.textContent=short(bets[k]);cells[k].appendChild(e);}
   document.querySelectorAll('#chips button').forEach(b=>{b.classList.toggle('sel',+b.dataset.v===chip);b.disabled=spinning;});
@@ -119,7 +121,13 @@ $('clear').onclick=()=>{if(spinning)return;clearBets();render();};
 $('rebet').onclick=()=>{if(spinning||!lastBets)return;clearBets();
   for(const k in lastBets){bets[k]=lastBets[k];balance-=lastBets[k];stack.push({key:k,amt:lastBets[k]});}render();};
 $('dbl').onclick=()=>{if(spinning||total()>balance)return;for(const k in bets){balance-=bets[k];stack.push({key:k,amt:bets[k]});bets[k]*=2;}render();};
-$('reset').onclick=()=>{if(spinning)return;balance=START;bets={};stack=[];lastBets=null;history=[];lastWin=0;say('Neues Spiel mit '+START+' Spielgeld.');render();};
+function bonusTick(){
+  const left=lastClaim+HOUR-Date.now(),b=$('bonus');
+  if(left<=0){b.disabled=spinning;b.textContent='Bonus +'+fmt(BONUS);}
+  else{b.disabled=true;b.textContent='Bonus in '+Math.floor(left/60000)+':'+String(Math.floor(left%60000/1000)).padStart(2,'0');}
+}
+$('bonus').onclick=()=>{if(spinning||Date.now()<lastClaim+HOUR)return;balance+=BONUS;lastClaim=Date.now();say('Bonus: +'+fmt(BONUS)+' Spielgeld. Der nächste kommt in einer Stunde.');render();};
+setInterval(bonusTick,1000);
 
 /* Auszahlung */
 function payout(n,k,a){
@@ -187,8 +195,8 @@ function finish(n){
   cells['n'+n].classList.add('win');history.push(n);bets={};stack=[];spinning=false;
   const net=back-staked,c=colr(n);
   say(`<span class="n ${c}">${n}</span> ${c==='r'?'Rot':c==='b'?'Schwarz':'Grün'}<br>`+
-    (net>0?`Gewonnen: +${net}`:net===0&&back>0?'Einsatz zurück.':`Verloren: ${net}`));
-  if(balance<=0&&true)say($('msg').innerHTML+'<br>Guthaben leer – tippe auf „Neustart“.');
+    (net>0?`Gewonnen: +${fmt(net)}`:net===0&&back>0?'Einsatz zurück.':`Verloren: ${fmt(net)}`));
+  if(balance<=0)say($('msg').innerHTML+'<br>Guthaben leer. Warte auf den stündlichen Bonus.');
   render();
 }
 draw();render();
