@@ -10,7 +10,7 @@
 body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -10%,#14583a,#06140d 70%);color:var(--ivory);font-family:Georgia,"Times New Roman",serif}
 .wrap{max-width:760px;margin:0 auto;padding:14px 10px 40px}
 h1{font-size:1.5rem;margin:0 0 8px;letter-spacing:.04em}
-.players{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.players{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px}
 .pl{border:2px solid #ffffff33;border-radius:10px;padding:8px 10px;background:#0b2a1b;}
 .pl.act{border-color:var(--pc);box-shadow:0 0 0 2px var(--pc) inset}
 .pl span{display:block;color:var(--pc);font-weight:700}
@@ -51,15 +51,12 @@ small{display:block;margin-top:20px;text-align:center;color:#a9b5a9;line-height:
 </head>
 <body>
 <div id="lobby"><div class="box"><h2>Roulette Online</h2>
-<button id="mk">Raum erstellen</button><div style="margin:6px 0;color:#a9b5a9">oder</div>
+<button id="mk">Raum erstellen (bis 5 Spieler)</button><div style="margin:6px 0;color:#a9b5a9">oder</div>
 <input id="code" placeholder="Raumcode" maxlength="5" autocapitalize="characters" autocomplete="off"><button id="jn">Beitreten</button><p id="lmsg"></p></div></div>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <div class="wrap">
   <h1>Roulette Online</h1><div id="status" class="hint" style="text-align:left;margin:0 0 6px"></div>
-  <div class="players">
-    <div class="pl" id="pl0" style="--pc:#c9a24b"><span id="n0"></span><b id="b0"></b><em id="t0"></em></div>
-    <div class="pl" id="pl1" style="--pc:#3aa6b9"><span id="n1"></span><b id="b1"></b><em id="t1"></em></div>
-  </div>
+  <div class="players" id="players"></div>
   <div class="stage">
     <canvas id="wheel" width="640" height="640" aria-label="Roulettekessel"></canvas>
     <div id="msg">Setze deine Chips. Gedreht wird gemeinsam.</div>
@@ -76,7 +73,7 @@ small{display:block;margin-top:20px;text-align:center;color:#a9b5a9;line-height:
     <button id="dbl">Verdoppeln</button>
     <button id="bonus">Bonus</button>
   </div>
-  <small>Zwei Spieler auf zwei Geräten, verbunden per Raumcode (PeerJS). Jeder hat ein eigenes Guthaben und eigene Chips (Gold = Spieler 1, Türkis = Spieler 2). Gedreht wird gemeinsam. Europäisches Roulette: Zahl 35:1, Dutzend/Kolonne 2:1, einfache Chancen 1:1.<br>Start 100.000 Spielgeld, danach pro Spieler einmal pro Stunde +100.000. Nur Spielgeld, kein echtes Glücksspiel.</small>
+  <small>Bis zu fünf Spieler auf eigenen Geräten, verbunden per Raumcode (PeerJS). Jeder hat ein eigenes Guthaben und eigene Chips (jeder Spieler hat eine eigene Chipfarbe). Gedreht wird gemeinsam. Europäisches Roulette: Zahl 35:1, Dutzend/Kolonne 2:1, einfache Chancen 1:1.<br>Start 100.000 Spielgeld, danach pro Spieler einmal pro Stunde +100.000. Nur Spielgeld, kein echtes Glücksspiel.</small>
 </div>
 <script>
 const ORDER=[0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
@@ -86,12 +83,15 @@ const HEX={r:'#b81d2b',b:'#15110f',g:'#1b7a45'};
 const START=100000,BONUS=100000,HOUR=3600000,$=id=>document.getElementById(id),fmt=n=>n.toLocaleString('de-DE');
 const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
 const short=v=>v>=1000?(v/1000).toFixed(v%1000?1:0)+'k':v;
-const P=[0,1].map(i=>({color:i?'#3aa6b9':'#c9a24b',bal:START,bets:{},stack:[],last:null,chip:5,claim:Date.now(),win:0,staked:0}));
-let role=null,peer=null,conn=null,my=0,spinning=false,animating=false,pending=null,hlId=0,hlSeen=0,hlKeys=[],msgHtml='',history=[],wheelA=0,ballA=-Math.PI/2,ballR=0;
+const COLORS=['#c9a24b','#3aa6b9','#e0707a','#9b7fe0','#8fd16a'],NP=5;
+const P=COLORS.map((color,i)=>({color,on:i===0,bal:START,bets:{},stack:[],last:null,chip:5,claim:Date.now(),win:0,staked:0}));
+let role=null,peer=null,conn=null,conns=[],ready=false,roomFull=false,roomCode='',my=0,spinning=false,animating=false,pending=null,hlId=0,hlSeen=0,hlKeys=[],msgHtml='',history=[],wheelA=0,ballA=-Math.PI/2,ballR=0;
 const me=()=>P[my],tot=p=>sum(p.bets);
 try{const d=JSON.parse(localStorage.getItem('roulette_online'));if(d&&typeof d.bal==='number'){P[0].bal=d.bal;if(d.claim>0)P[0].claim=d.claim;}}catch(e){}
-const save=()=>{try{const q=P[my];localStorage.setItem('roulette_online',JSON.stringify({bal:q.bal+tot(q),claim:q.claim}))}catch(e){}};
-const tx=o=>{try{if(conn&&conn.open)conn.send(o)}catch(e){}};
+const saved={bal:P[0].bal,claim:P[0].claim};
+const save=()=>{if(role==='guest'&&!ready)return;try{const q=P[my];localStorage.setItem('roulette_online',JSON.stringify({bal:q.bal+tot(q),claim:q.claim}))}catch(e){}};
+const tx=o=>{try{if(role==='host')conns.forEach(c=>c&&c.open&&c.send(o));else if(conn&&conn.open)conn.send(o)}catch(e){}};
+const txTo=(c,o)=>{try{c&&c.open&&c.send(o)}catch(e){}};
 const st=t=>{$('status').textContent=t;};
 
 const board=$('board'),cells={};
@@ -112,23 +112,24 @@ const CHIPV=CHIPS.map(c=>c[0]);
 CHIPS.forEach(([v,c])=>{const b=document.createElement('button');b.textContent=short(v);b.style.background=c;b.dataset.v=v;
   b.onclick=()=>{me().chip=v;render();};$('chips').appendChild(b);});
 
+P.forEach((p,i)=>{const d=document.createElement('div');d.className='pl';d.id='pl'+i;d.style.setProperty('--pc',p.color);d.innerHTML='<span id="n'+i+'"></span><b id="b'+i+'"></b><em id="t'+i+'"></em>';$('players').appendChild(d);});
 function setHl(keys){document.querySelectorAll('.c.win').forEach(e=>e.classList.remove('win'));keys.forEach(k=>cells[k]&&cells[k].classList.add('win'));}
 function say(h){$('msg').innerHTML=h;}
 function setMsg(h){msgHtml=h;say(h);}
 
 function render(){
   const p=me();
-  P.forEach((q,i)=>{$('n'+i).textContent='Spieler '+(i+1)+(i===my?' (du)':'');$('b'+i).textContent=fmt(q.bal);$('t'+i).textContent='Einsatz '+fmt(tot(q))+' · Gewinn '+fmt(q.win);$('pl'+i).classList.toggle('act',i===my);});
+  P.forEach((q,i)=>{$('pl'+i).style.display=q.on?'':'none';$('n'+i).textContent='Spieler '+(i+1)+(i===my?' (du)':'');$('b'+i).textContent=fmt(q.bal);$('t'+i).textContent='Einsatz '+fmt(tot(q))+' · Gewinn '+fmt(q.win);$('pl'+i).classList.toggle('act',i===my);});
   $('hint').innerHTML='Du spielst als <b style="color:'+p.color+'">Spieler '+(my+1)+'</b>';
   $('chips').style.setProperty('--pc',p.color);
   document.querySelectorAll('.chip').forEach(e=>e.remove());
   const keys=new Set();P.forEach(q=>Object.keys(q.bets).forEach(k=>keys.add(k)));
   keys.forEach(k=>{const who=P.filter(q=>q.bets[k]);who.forEach(q=>{
     const e=document.createElement('span');e.className='chip';e.textContent=short(q.bets[k]);e.style.background=q.color;
-    const off=who.length>1?(q===P[1]?11:-11):0;e.style.transform='translate(calc(-50% + '+off+'px),-50%)';cells[k].appendChild(e);});});
+    const j=who.indexOf(q),n=who.length,ox=n>1?(j-(n-1)/2)*9:0,oy=n>2?(j%2?6:-6):0;e.style.transform='translate(calc(-50% + '+ox+'px),calc(-50% + '+oy+'px))';cells[k].appendChild(e);});});
   document.querySelectorAll('#chips button').forEach(b=>{b.classList.toggle('sel',+b.dataset.v===p.chip);b.disabled=spinning;});
   const has=tot(p)>0;
-  $('spin').disabled=spinning||!(tot(P[0])||tot(P[1]));
+  $('spin').disabled=spinning||!P.some(q=>tot(q));
   $('undo').disabled=spinning||!p.stack.length;$('clear').disabled=spinning||!has;
   $('rebet').disabled=spinning||!p.last||sum(p.last)>p.bal+tot(p);
   $('dbl').disabled=spinning||!has||tot(p)>p.bal;
@@ -137,11 +138,11 @@ function render(){
 }
 
 /* Host-Logik */
-const snap=()=>({t:'snap',P:P.map(p=>({bal:p.bal,bets:p.bets,stack:p.stack,last:p.last,win:p.win,staked:p.staked,claim:p.claim})),history,spinning,msg:msgHtml,hl:hlKeys,hlId});
+const snap=()=>({t:'snap',P:P.map(p=>({on:p.on,bal:p.bal,bets:p.bets,stack:p.stack,last:p.last,win:p.win,staked:p.staked,claim:p.claim})),history,spinning,msg:msgHtml,hl:hlKeys,hlId});
 function commit(){render();if(role==='host')tx(snap());}
 function clearBets(p){p.bal+=tot(p);p.bets={};p.stack=[];}
 function applyCmd(i,c){
-  const p=P[i];if(spinning)return;
+  const p=P[i];if(spinning||!p.on)return;
   switch(c.a){
     case'place':{const v=c.chip;if(!CHIPV.includes(v)||v>p.bal||!cells[c.key])return;p.bal-=v;p.bets[c.key]=(p.bets[c.key]||0)+v;p.stack.push({key:c.key,amt:v});break;}
     case'undo':{if(!p.stack.length)return;const{key,amt}=p.stack.pop();p.bal+=amt;p.bets[key]-=amt;if(!p.bets[key])delete p.bets[key];break;}
@@ -149,7 +150,7 @@ function applyCmd(i,c){
     case'rebet':{if(!p.last||sum(p.last)>p.bal+tot(p))return;clearBets(p);for(const k in p.last){p.bets[k]=p.last[k];p.bal-=p.last[k];p.stack.push({key:k,amt:p.last[k]});}break;}
     case'dbl':{if(!tot(p)||tot(p)>p.bal)return;for(const k in p.bets){p.bal-=p.bets[k];p.stack.push({key:k,amt:p.bets[k]});p.bets[k]*=2;}break;}
     case'bonus':{if(Date.now()<p.claim+HOUR)return;p.bal+=BONUS;p.claim=Date.now();setMsg('Spieler '+(i+1)+': Bonus +'+fmt(BONUS)+'.');break;}
-    case'spin':{if(!(tot(P[0])||tot(P[1])))return;startSpin();return;}
+    case'spin':{if(!P.some(q=>tot(q)))return;startSpin();return;}
     default:return;
   }
   commit();
@@ -235,7 +236,7 @@ function finish(n){
     let back=0;for(const k in p.bets){const v=payout(n,k,p.bets[k]);back+=v;if(v)hlKeys.push(k);}
     p.bal+=back;p.win=back;p.bets={};p.stack=[];
     if(p.staked){const net=back-p.staked;
-      lines.push('<b style="color:'+p.color+'">Spieler '+(i+1)+'</b>: '+(net>0?'+'+fmt(net):net===0?'Einsatz zurück':fmt(net)));}
+      lines.push('<b style="color:'+p.color+'">Spieler '+(i+1)+'</b>: '+(net>0?'+'+fmt(net):net===0?'Einsatz zurück':fmt(net)));p.staked=0;}
   });
   history.push(n);spinning=false;hlId++;hlSeen=hlId;setHl(hlKeys);
   const c=colr(n);
@@ -245,7 +246,7 @@ function finish(n){
 
 /* Gast: Zustand vom Host übernehmen */
 function applySnap(s){
-  s.P.forEach((x,i)=>{const p=P[i];p.bal=x.bal;p.bets=x.bets;p.stack=x.stack;p.last=x.last;p.win=x.win;p.staked=x.staked;p.claim=x.claim;});
+  s.P.forEach((x,i)=>{const p=P[i];p.on=x.on;p.bal=x.bal;p.bets=x.bets;p.stack=x.stack;p.last=x.last;p.win=x.win;p.staked=x.staked;p.claim=x.claim;});
   history=s.history;spinning=s.spinning;say(s.msg);
   if(s.hlId!==hlSeen){hlSeen=s.hlId;setHl(s.hl);}
   render();
@@ -254,23 +255,30 @@ function guestData(d){
   if(d.t==='snap'){if(animating&&!d.spinning)pending=d;else applySnap(d);}
   else if(d.t==='spin'){applySnap(d.snap);animating=true;pending=null;
     runSpin(d.win,d.W0,d.dW,()=>{animating=false;if(pending){applySnap(pending);pending=null;}});}
+  else if(d.t==='you'){my=d.i;ready=true;render();}
+  else if(d.t==='full'){roomFull=true;role=null;my=0;$('lobby').style.display='grid';$('lmsg').textContent='Der Raum ist voll (max. 5 Spieler).';}
 }
 
 /* Verbindung */
-function hostData(d){
+function updSt(){st('Raum '+roomCode+' · '+P.filter(p=>p.on).length+'/'+NP+' Spieler');}
+function hostData(i,d){
+  const p=P[i];
   if(d.t==='hello'){
-    if(Number.isFinite(d.bal)&&d.bal>=0&&d.bal<1e12){P[1].bal=Math.floor(d.bal);if(d.claim>0&&d.claim<=Date.now())P[1].claim=d.claim;}
-    $('lobby').style.display='none';st('Mitspieler verbunden');commit();
-  }else if(d.t==='cmd')applyCmd(1,d);
+    if(Number.isFinite(d.bal)&&d.bal>=0&&d.bal<1e12)p.bal=Math.floor(d.bal);
+    if(d.claim>0&&d.claim<=Date.now())p.claim=d.claim;
+    p.on=true;p.bets={};p.stack=[];p.last=null;p.win=0;p.staked=0;
+    txTo(conns[i],{t:'you',i});$('lobby').style.display='none';updSt();commit();
+  }else if(d.t==='cmd')applyCmd(i,d);
 }
 function mkHost(){
   const code=Array.from({length:5},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[rnd(32)]).join('');
   peer=new Peer('rlt-duo-'+code);
-  peer.on('open',()=>{$('lmsg').innerHTML='Raumcode: <b class="code">'+code+'</b><br>Schicke ihn deinem Mitspieler und warte …';st('Raum '+code);});
+  peer.on('open',()=>{roomCode=code;$('lmsg').innerHTML='Raumcode: <b class="code">'+code+'</b><br>Schicke ihn bis zu 4 Mitspielern und warte …';updSt();});
   peer.on('connection',c=>{
-    if(conn&&conn.open){c.close();return;}
-    conn=c;c.on('data',hostData);
-    c.on('close',()=>{conn=null;st('Mitspieler getrennt. Er kann mit dem Code '+code+' wieder beitreten.');});
+    let i=1;while(i<NP&&(conns[i]||P[i].staked))i++;
+    if(i>=NP){c.on('open',()=>{txTo(c,{t:'full'});setTimeout(()=>c.close(),400);});return;}
+    conns[i]=c;c.on('data',d=>hostData(i,d));
+    c.on('close',()=>{if(conns[i]!==c)return;conns[i]=null;const p=P[i];if(!spinning)clearBets(p);p.on=false;updSt();commit();});
   });
   peer.on('error',e=>{if(e.type==='unavailable-id')mkHost();else $('lmsg').textContent='Fehler: '+e.type;});
 }
@@ -280,13 +288,13 @@ $('jn').onclick=()=>{
   const code=$('code').value.trim().toUpperCase();
   if(code.length<5){$('lmsg').textContent='Bitte den 5-stelligen Code eingeben.';return;}
   if(noPeer())return;
-  role='guest';my=1;P[1].bal=P[0].bal;P[1].claim=P[0].claim;$('lmsg').textContent='Verbinde …';
+  role='guest';my=1;roomFull=false;$('lmsg').textContent='Verbinde …';
   peer=new Peer();
   peer.on('open',()=>{
     conn=peer.connect('rlt-duo-'+code,{reliable:true});
-    conn.on('open',()=>{tx({t:'hello',bal:P[1].bal,claim:P[1].claim});$('lobby').style.display='none';st('Raum '+code);render();});
+    conn.on('open',()=>{tx({t:'hello',bal:saved.bal,claim:saved.claim});$('lobby').style.display='none';st('Raum '+code);render();});
     conn.on('data',guestData);
-    conn.on('close',()=>{$('lobby').style.display='grid';$('mk').disabled=$('jn').disabled=true;$('lmsg').textContent='Verbindung zum Host getrennt. Lade die Seite neu.';});
+    conn.on('close',()=>{if(roomFull)return;$('lobby').style.display='grid';$('mk').disabled=$('jn').disabled=true;$('lmsg').textContent='Verbindung zum Host getrennt. Lade die Seite neu.';});
   });
   peer.on('error',e=>{role=null;my=0;$('lmsg').textContent=e.type==='peer-unavailable'?'Raum nicht gefunden. Code prüfen.':'Fehler: '+e.type;});
 };
