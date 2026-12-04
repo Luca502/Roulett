@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roulette</title>
+<style>
+:root{--felt:#0e4d2e;--felt2:#0a3a22;--brass:#c9a24b;--ivory:#f3ecd8;--red:#b81d2b;--blk:#15110f;--bad:#ff8a80}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -10%,#14583a,#06140d 70%);color:var(--ivory);font-family:Georgia,"Times New Roman",serif}
+.wrap{max-width:760px;margin:0 auto;padding:14px 10px 40px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}
+h1{font-size:1.5rem;margin:0;letter-spacing:.04em;font-weight:700}
+.bal{font-size:1.1rem;color:var(--brass)}
+.bal b{font-size:1.4rem;color:var(--ivory)}
+.stage{display:flex;flex-direction:column;align-items:center;gap:8px}
+canvas{width:min(78vw,320px);height:auto;aspect-ratio:1}
+#msg{min-height:2.6em;text-align:center;font-size:1.05rem}
+#msg .n{display:inline-block;min-width:2.1em;padding:.1em .5em;border-radius:999px;border:2px solid var(--brass);font-weight:700}
+.n.r{background:var(--red)}.n.b{background:var(--blk)}.n.g{background:#1b7a45}
+#hist{display:flex;gap:4px;flex-wrap:wrap;justify-content:center;min-height:26px}
+#hist span{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:.72rem;border:1px solid var(--brass)}
+.table{margin-top:12px;background:var(--felt);border:3px solid var(--brass);border-radius:10px;padding:6px;box-shadow:inset 0 0 40px #0006}
+#board{display:grid;grid-template-columns:1.25fr repeat(12,1fr) 1.45fr;gap:2px;user-select:none}
+.c{position:relative;display:grid;place-items:center;min-height:42px;border:1px solid #ffffff55;border-radius:3px;font-size:clamp(.62rem,2.6vw,.95rem);cursor:pointer;text-align:center;line-height:1.1;padding:2px;transition:background .15s}
+.c:active{filter:brightness(1.4)}
+.c.r{background:var(--red)}.c.b{background:var(--blk)}.c.g{background:#1b7a45}.c.o{background:var(--felt2)}
+.c.win{outline:3px solid #ffe38a;outline-offset:-3px;animation:pulse .7s 3}
+@keyframes pulse{50%{filter:brightness(1.7)}}
+.chip{position:absolute;width:26px;height:26px;border-radius:50%;background:var(--brass);color:#2a1c00;font:700 .62rem/1 Georgia,serif;display:grid;place-items:center;border:2px dashed #fff8;box-shadow:0 2px 4px #0008;pointer-events:none}
+.dia{display:inline-block;width:1.1em;height:1.1em;transform:rotate(45deg) scale(.8)}
+.chips{display:flex;gap:8px;justify-content:center;margin:14px 0 8px;flex-wrap:wrap}
+.chips button{width:50px;height:50px;border-radius:50%;border:3px dashed #fffa;font:700 .85rem Georgia,serif;color:#fff;cursor:pointer}
+.chips button.sel{outline:3px solid var(--brass);outline-offset:3px;transform:translateY(-3px)}
+.act{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.act button{flex:1 1 90px;padding:11px 8px;border-radius:8px;border:1px solid var(--brass);background:#0b2a1b;color:var(--ivory);font:1rem Georgia,serif;cursor:pointer}
+.act button:disabled,.chips button:disabled{opacity:.45;cursor:not-allowed}
+.act #spin{flex-basis:100%;background:var(--brass);color:#2a1c00;font-weight:700;font-size:1.15rem;padding:14px}
+.info{display:flex;justify-content:space-between;margin:10px 2px 0;font-size:.95rem;color:#d9d2bd}
+small{display:block;margin-top:22px;text-align:center;color:#a9b5a9;line-height:1.4}
+@media (prefers-reduced-motion:reduce){.c.win{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Roulette</h1><div class="bal">Guthaben <b id="bal">1000</b></div></header>
+  <div class="stage">
+    <canvas id="wheel" width="640" height="640" aria-label="Roulettekessel"></canvas>
+    <div id="msg">Setze deine Chips und drehe den Kessel.</div>
+    <div id="hist" aria-label="Letzte Zahlen"></div>
+  </div>
+  <div class="table"><div id="board"></div></div>
+  <div class="info"><span>Einsatz: <b id="tot">0</b></span><span>Letzter Gewinn: <b id="lw">0</b></span></div>
+  <div class="chips" id="chips"></div>
+  <div class="act">
+    <button id="spin">Drehen</button>
+    <button id="undo">Zurück</button>
+    <button id="clear">Leeren</button>
+    <button id="rebet">Wiederholen</button>
+    <button id="dbl">Verdoppeln</button>
+    <button id="reset">Neustart</button>
+  </div>
+  <small>Europäisches Roulette (eine Null). Auszahlung: Zahl 35:1, Dutzend und Kolonne 2:1, Rot/Schwarz, Gerade/Ungerade, 1–18/19–36 jeweils 1:1.<br>Nur Spielgeld, kein echtes Glücksspiel.</small>
+</div>
+<script>
+const ORDER=[0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
+const RED=new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
+const colr=n=>n===0?'g':RED.has(n)?'r':'b';
+const HEX={r:'#b81d2b',b:'#15110f',g:'#1b7a45'};
+const START=1000, $=id=>document.getElementById(id);
+let balance=START,bets={},stack=[],lastBets=null,chip=5,spinning=false,wheelA=0,ballA=-Math.PI/2,ballR=0,history=[],lastWin=0;
+try{const s=parseInt(localStorage.getItem('roulette_bal'));if(s>0)balance=s;}catch(e){}
+const save=()=>{try{localStorage.setItem('roulette_bal',balance)}catch(e){}};
+const total=()=>Object.values(bets).reduce((a,b)=>a+b,0);
+const short=v=>v>=1000?(v/1000).toFixed(v%1000?1:0)+'k':v;
+
+/* Spielfeld */
+const board=$('board'),cells={};
+function cell(key,label,cls,col,row){
+  const d=document.createElement('div');d.className='c '+cls;d.style.gridColumn=col;d.style.gridRow=row;
+  d.innerHTML=label;d.onclick=()=>place(key);board.appendChild(d);cells[key]=d;
+}
+cell('n0','0','g','1','1 / 4');
+for(let r=0;r<3;r++){
+  for(let c=0;c<12;c++){const n=3-r+3*c;cell('n'+n,n,colr(n),String(c+2),String(r+1));}
+  cell('c'+(3-r),'2:1','o','14',String(r+1));
+}
+[['d1','1. Dutzend','2 / 6'],['d2','2. Dutzend','6 / 10'],['d3','3. Dutzend','10 / 14']].forEach(([k,l,c])=>cell(k,l,'o',c,'4'));
+[['low','1–18','o','2 / 4'],['even','Gerade','o','4 / 6'],['red','<i class="dia" style="background:var(--red)"></i>','o','6 / 8'],['black','<i class="dia" style="background:#000;border:1px solid #fff8"></i>','o','8 / 10'],['odd','Ungerade','o','10 / 12'],['high','19–36','o','12 / 14']].forEach(([k,l,cl,c])=>cell(k,l,cl,c,'5'));
+
+/* Chips */
+const CHIPS=[[1,'#6b7280'],[5,'#b81d2b'],[25,'#1b7a45'],[100,'#15110f'],[500,'#6d28d9']];
+CHIPS.forEach(([v,c])=>{const b=document.createElement('button');b.textContent=v;b.style.background=c;b.dataset.v=v;
+  b.onclick=()=>{chip=v;render();};$('chips').appendChild(b);});
+
+function render(){
+  $('bal').textContent=balance;$('tot').textContent=total();$('lw').textContent=lastWin;
+  document.querySelectorAll('.chip').forEach(e=>e.remove());
+  for(const k in bets){const e=document.createElement('span');e.className='chip';e.textContent=short(bets[k]);cells[k].appendChild(e);}
+  document.querySelectorAll('#chips button').forEach(b=>{b.classList.toggle('sel',+b.dataset.v===chip);b.disabled=spinning;});
+  const has=total()>0;
+  $('spin').disabled=spinning||!has;$('undo').disabled=spinning||!stack.length;$('clear').disabled=spinning||!has;
+  $('rebet').disabled=spinning||!lastBets||sum(lastBets)>balance+total();
+  $('dbl').disabled=spinning||!has||total()>balance;
+  $('hist').innerHTML=history.slice(-12).reverse().map(n=>`<span style="background:${HEX[colr(n)]}">${n}</span>`).join('');
+  save();
+}
+const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
+function say(h){$('msg').innerHTML=h;}
+
+function place(key){
+  if(spinning)return;
+  if(chip>balance){say('Nicht genug Guthaben für diesen Chip.');return;}
+  balance-=chip;bets[key]=(bets[key]||0)+chip;stack.push({key,amt:chip});render();
+}
+$('undo').onclick=()=>{if(spinning||!stack.length)return;const{key,amt}=stack.pop();balance+=amt;bets[key]-=amt;if(!bets[key])delete bets[key];render();};
+function clearBets(){balance+=total();bets={};stack=[];}
+$('clear').onclick=()=>{if(spinning)return;clearBets();render();};
+$('rebet').onclick=()=>{if(spinning||!lastBets)return;clearBets();
+  for(const k in lastBets){bets[k]=lastBets[k];balance-=lastBets[k];stack.push({key:k,amt:lastBets[k]});}render();};
+$('dbl').onclick=()=>{if(spinning||total()>balance)return;for(const k in bets){balance-=bets[k];stack.push({key:k,amt:bets[k]});bets[k]*=2;}render();};
+$('reset').onclick=()=>{if(spinning)return;balance=START;bets={};stack=[];lastBets=null;history=[];lastWin=0;say('Neues Spiel mit '+START+' Spielgeld.');render();};
+
+/* Auszahlung */
+function payout(n,k,a){
+  let w=false,m=2;
+  if(k[0]==='n'){w=+k.slice(1)===n;m=36;}
+  else if(k==='red')w=n>0&&colr(n)==='r';
+  else if(k==='black')w=n>0&&colr(n)==='b';
+  else if(k==='even')w=n>0&&n%2===0;
+  else if(k==='odd')w=n%2===1;
+  else if(k==='low')w=n>=1&&n<=18;
+  else if(k==='high')w=n>=19;
+  else if(k[0]==='d'){const d=+k[1];w=n>=(d-1)*12+1&&n<=d*12;m=3;}
+  else if(k[0]==='c'){const c=+k[1];w=n>0&&n%3===c%3;m=3;}
+  return w?a*m:0;
+}
+
+/* Kessel */
+const cv=$('wheel'),ctx=cv.getContext('2d'),S=cv.width,C=S/2,R=C-6,step=2*Math.PI/37;
+function draw(){
+  ctx.clearRect(0,0,S,S);
+  const g=ctx.createRadialGradient(C,C,R*.6,C,C,R);g.addColorStop(0,'#5a3716');g.addColorStop(1,'#2a1808');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(C,C,R,0,7);ctx.fill();
+  ctx.strokeStyle='#c9a24b';ctx.lineWidth=5;ctx.stroke();
+  for(let i=0;i<37;i++){
+    const n=ORDER[i],ac=wheelA+i*step-Math.PI/2,a0=ac-step/2,a1=ac+step/2;
+    ctx.beginPath();ctx.arc(C,C,R*.9,a0,a1);ctx.arc(C,C,R*.58,a1,a0,true);ctx.closePath();
+    ctx.fillStyle=HEX[colr(n)];ctx.fill();ctx.strokeStyle='#c9a24b';ctx.lineWidth=2;ctx.stroke();
+    ctx.save();ctx.translate(C,C);ctx.rotate(ac+Math.PI/2);ctx.fillStyle='#f3ecd8';
+    ctx.font='bold 25px Georgia';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(n,0,-R*.8);ctx.restore();
+  }
+  ctx.fillStyle='#1a0f05';ctx.beginPath();ctx.arc(C,C,R*.56,0,7);ctx.fill();
+  ctx.strokeStyle='#c9a24b';ctx.lineWidth=4;ctx.stroke();
+  ctx.save();ctx.translate(C,C);ctx.rotate(wheelA);ctx.fillStyle='#c9a24b';
+  for(let i=0;i<4;i++){ctx.rotate(Math.PI/2);ctx.fillRect(-4,-R*.5,8,R*.5);}
+  ctx.beginPath();ctx.arc(0,0,14,0,7);ctx.fill();ctx.restore();
+  if(ballR>0){
+    const x=C+ballR*R*Math.cos(ballA),y=C+ballR*R*Math.sin(ballA);
+    ctx.fillStyle='#fff';ctx.shadowColor='#000';ctx.shadowBlur=8;ctx.beginPath();ctx.arc(x,y,10,0,7);ctx.fill();ctx.shadowBlur=0;
+  }
+}
+function rnd(n){const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]%n;}
+
+$('spin').onclick=()=>{
+  if(spinning||!total())return;
+  spinning=true;lastBets={...bets};
+  document.querySelectorAll('.c.win').forEach(e=>e.classList.remove('win'));
+  say('Rien ne va plus …');render();
+  const win=ORDER[rnd(37)],idx=ORDER.indexOf(win);
+  const W0=wheelA,dW=2*Math.PI*(3+Math.random()),Wend=W0+dW;
+  const Bend=Wend+idx*step-Math.PI/2,K=2*Math.PI*8,dur=6500,t0=performance.now();
+  const fast=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  (function frame(now){
+    let t=fast?1:Math.min((now-t0)/dur,1);
+    const e=1-Math.pow(1-t,3),e2=1-Math.pow(1-t,2.2);
+    wheelA=W0+dW*e;ballA=Bend+(1-e2)*K;
+    ballR=t<.7?.93:.93-(.93-.76)*Math.min((t-.7)/.3,1)+(t<1?Math.sin(t*60)*.012*(1-t):0);
+    draw();
+    if(t<1)requestAnimationFrame(frame);else finish(win);
+  })(t0);
+};
+function finish(n){
+  wheelA%=2*Math.PI;
+  let back=0;for(const k in bets){const p=payout(n,k,bets[k]);back+=p;if(p)cells[k].classList.add('win');}
+  const staked=total();balance+=back;lastWin=back;
+  cells['n'+n].classList.add('win');history.push(n);bets={};stack=[];spinning=false;
+  const net=back-staked,c=colr(n);
+  say(`<span class="n ${c}">${n}</span> ${c==='r'?'Rot':c==='b'?'Schwarz':'Grün'}<br>`+
+    (net>0?`Gewonnen: +${net}`:net===0&&back>0?'Einsatz zurück.':`Verloren: ${net}`));
+  if(balance<=0&&true)say($('msg').innerHTML+'<br>Guthaben leer – tippe auf „Neustart“.');
+  render();
+}
+draw();render();
+</script>
+</body>
+</html>
